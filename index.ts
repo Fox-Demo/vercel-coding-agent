@@ -5,49 +5,13 @@ import { resolve } from "node:path";
 import { execSync } from "node:child_process";
 import { anthropic } from "@ai-sdk/anthropic";
 import { buildSystemPrompt } from "./src/system.js";
+import { approvalConfigFromEnv, createApproval } from "./src/approval.js";
 
 const cwd = resolve(process.argv[2] || process.cwd());
-
-const SAFE_PREFIXES = [
-  "ls", "cat", "echo", "pwd", "which", "find",
-  "head", "tail", "wc", "git log", "git status", "git diff",
-];
 
 // Bash 的操作環境
 interface BashOperations {
   exec(command: string): Promise<{ stdout: string; exitCode: number }>;
-}
-
-// 審核模式：interactive 只放行安全指令、background 全部放行、delegated 只放行 trust 清單
-type ApprovalConfig =
-  | { mode: "interactive" }
-  | { mode: "background" }
-  | { mode: "delegated"; trust: string[] };
-
-function createApproval(config: ApprovalConfig) {
-  return ({ command }: { command: string }) => {
-    if (config.mode === "background") return false;
-
-    if (config.mode === "delegated") {
-      return !config.trust.some((p) => command.trim().startsWith(p));
-    }
-
-    return !SAFE_PREFIXES.some((p) => command.trim().startsWith(p));
-  };
-}
-
-// 從環境變數讀審核模式，例：APPROVAL_MODE=delegated APPROVAL_TRUST="pwd,git status"
-function approvalConfigFromEnv(): ApprovalConfig {
-  const mode = process.env.APPROVAL_MODE || "interactive";
-  if (mode === "interactive" || mode === "background") return { mode };
-  if (mode === "delegated") {
-    const trust = (process.env.APPROVAL_TRUST || "")
-      .split(",")
-      .map((p) => p.trim())
-      .filter(Boolean);
-    return { mode, trust };
-  }
-  throw new Error(`Unknown APPROVAL_MODE "${mode}" (expected interactive, background, or delegated)`);
 }
 
 function createBashTool(
