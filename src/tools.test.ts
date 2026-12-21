@@ -1,0 +1,75 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { Sandbox } from "./sandbox.js";
+import { createBashTool, createGrepTool, createReadTool } from "./tools.js";
+
+// 假的 Sandbox：記錄收到的指令，回傳預先設定的結果
+function fakeSandbox(opts: { files?: Record<string, string>; stdout?: string; exitCode?: number } = {}) {
+  const commands: string[] = [];
+  const sandbox: Sandbox = {
+    type: "fake",
+    workingDirectory: "/repo",
+    readFile: async (path) => {
+      const content = opts.files?.[path];
+      if (content === undefined) throw new Error(`ENOENT: ${path}`);
+      return content;
+    },
+    exec: async (command) => {
+      commands.push(command);
+      return { stdout: opts.stdout ?? "", exitCode: opts.exitCode ?? 0 };
+    },
+    stop: async () => {},
+  };
+  return { sandbox, commands };
+}
+
+const call = { toolCallId: "t", messages: [], context: {} };
+
+test("read numbers lines through sandbox.readFile and honors offset/limit", async () => {
+  const { sandbox } = fakeSandbox({ files: { "a.ts": "one\ntwo\nthree\nfour" } });
+  const read = createReadTool(sandbox);
+  assert.equal(await read.execute!({ path: "a.ts" }, call), "1: one\n2: two\n3: three\n4: four");
+  assert.equal(await read.execute!({ path: "a.ts", offset: 2, limit: 2 }, call), "2: two\n3: three");
+});
+
+test("read caps output at 500 lines", async () => {
+  const big = Array.from({ length: 600 }, (_, i) => `line ${i}`).join("\n");
+  const { sandbox } = fakeSandbox({ files: { "big.ts": big } });
+  const out = (await createReadTool(sandbox).execute!({ path: "big.ts" }, call)) as string;
+  assert.equal(out.split("\n").length, 501);
+  assert.match(out, /truncated at 500 lines/);
+});
+
+test("grep searches the sandbox working directory", async () => {
+  const { sandbox, commands } = fakeSandbox({ stdout: "/repo/a.ts:1:TODO\n" });
+  const out = await createGrepTool(sandbox).execute!({ pattern: "TODO", glob: "*.ts" }, call);
+  assert.equal(out, "/repo/a.ts:1:TODO");
+  assert.match(commands[0], /--include='\*\.ts' -E 'TODO' '\/repo'/);
+});
+
+test("grep reports no matches when grep exits 1 with empty output", async () => {
+  const { sandbox } = fakeSandbox({ stdout: "", exitCode: 1 });
+  assert.equal(await createGrepTool(sandbox).execute!({ pattern: "nope" }, call), "No matches found.");
+});
+
+test("grep caps results at 50 matches", async () => {
+  const stdout = Array.from({ length: 80 }, (_, i) => `/repo/a.ts:${i}:hit`).join("\n");
+  const { sandbox } = fakeSandbox({ stdout });
+  const out = (await createGrepTool(sandbox).execute!({ pattern: "hit" }, call)) as string;
+  assert.equal(out.split("\n").length, 51);
+  assert.match(out, /\(80 total, showing first 50\)/);
+});
+
+test("bash does not reach the sandbox when approval is required", async () => {
+  const { sandbox, commands } = fakeSandbox();
+  const out = await createBashTool(sandbox, () => true).execute!({ command: "rm -rf src" }, call);
+  assert.match(out as string, /did NOT run/);
+  assert.equal(commands.length, 0);
+});
+
+test("bash returns stdout, or the exit code on failure", async () => {
+  const ok = createBashTool(fakeSandbox({ stdout: "hi\n" }).sandbox, () => false);
+  assert.equal(await ok.execute!({ command: "echo hi" }, call), "hi\n");
+  const fail = createBashTool(fakeSandbox({ stdout: "boom", exitCode: 2 }).sandbox, () => false);
+  assert.equal(await fail.execute!({ command: "false" }, call), "Exit 2: boom");
+});
