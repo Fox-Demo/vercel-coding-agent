@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { anthropic } from "@ai-sdk/anthropic";
 import { buildSystemPrompt } from "./src/system.js";
 import { approvalConfigFromEnv, createApproval } from "./src/approval.js";
+import { createJustBashSandbox } from "./src/sandbox-just-bash.js";
 import { createLocalSandbox } from "./src/sandbox-local.js";
 import { createBashTool, createGrepTool, createReadTool } from "./src/tools.js";
 
@@ -15,7 +16,15 @@ const projectContext = existsSync(agentsPath)
   ? readFileSync(agentsPath, "utf-8")
   : undefined;
 
-const sandbox = createLocalSandbox(cwd);
+// 用 SANDBOX 環境變數切換後端，例：SANDBOX=just-bash
+const sandboxType = process.env.SANDBOX || "local";
+if (sandboxType !== "local" && sandboxType !== "just-bash") {
+  throw new Error(`Unknown SANDBOX "${sandboxType}" (expected local or just-bash)`);
+}
+const sandbox =
+  sandboxType === "just-bash"
+    ? await createJustBashSandbox(cwd)
+    : createLocalSandbox(cwd);
 console.error(`Sandbox: ${sandbox.type}`);
 
 const read = createReadTool(sandbox);
@@ -28,7 +37,7 @@ const MAX_STEPS = 10;
 const agent = new ToolLoopAgent({
   model: anthropic("claude-haiku-4-5"),
   instructions: buildSystemPrompt({
-    workingDirectory: cwd,
+    workingDirectory: sandbox.workingDirectory,
     sandboxType: sandbox.type,
     toolNames: Object.keys(tools),
     projectContext,
@@ -39,6 +48,7 @@ const agent = new ToolLoopAgent({
 
 const prompt = process.argv.slice(3).join(" ") || "Hello!";
 const { text, steps } = await agent.generate({ prompt });
+await sandbox.stop();
 
 steps.forEach((step, i) => {
   for (const call of step.toolCalls) {

@@ -15,6 +15,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.126",
     "ai": "^7.1.16",
+    "just-bash": "^3.6.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
