@@ -12,15 +12,47 @@ const SAFE_PREFIXES = [
   "head", "tail", "wc", "git log", "git status", "git diff",
 ];
 
+// Bash 的操作環境
 interface BashOperations {
   exec(command: string): Promise<{ stdout: string; exitCode: number }>;
 }
 
-function createBashTool(operations: BashOperations, safePrefixes: string[]) {
-  function isSafe(command: string): boolean {
-    return safePrefixes.some((p) => command.trim().startsWith(p));
-  }
+// 審核模式：interactive 只放行安全指令、background 全部放行、delegated 只放行 trust 清單
+type ApprovalConfig =
+  | { mode: "interactive" }
+  | { mode: "background" }
+  | { mode: "delegated"; trust: string[] };
 
+function createApproval(config: ApprovalConfig) {
+  return ({ command }: { command: string }) => {
+    if (config.mode === "background") return false;
+
+    if (config.mode === "delegated") {
+      return !config.trust.some((p) => command.trim().startsWith(p));
+    }
+
+    return !SAFE_PREFIXES.some((p) => command.trim().startsWith(p));
+  };
+}
+
+// 從環境變數讀審核模式，例：APPROVAL_MODE=delegated APPROVAL_TRUST="pwd,git status"
+function approvalConfigFromEnv(): ApprovalConfig {
+  const mode = process.env.APPROVAL_MODE || "interactive";
+  if (mode === "interactive" || mode === "background") return { mode };
+  if (mode === "delegated") {
+    const trust = (process.env.APPROVAL_TRUST || "")
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return { mode, trust };
+  }
+  throw new Error(`Unknown APPROVAL_MODE "${mode}" (expected interactive, background, or delegated)`);
+}
+
+function createBashTool(
+  operations: BashOperations,
+  requiresApproval: (input: { command: string }) => boolean,
+) {
   return tool({
     description: `Execute a shell command in the working directory. Returns stdout, or the exit code with output on failure.
 
@@ -33,8 +65,7 @@ WHEN NOT TO USE: reading file contents (use read instead).
 DO NOT USE FOR: reading files (use read), searching code (use grep).
 
 USAGE: command is a single shell string, run in the working directory.
-  Only commands starting with an allowlisted prefix (${safePrefixes.join(", ")}) run;
-  anything else is blocked and returns a clear error message.
+  Commands not approved by the approval policy are blocked and return a clear error message.
 
 EXAMPLES:
   - List files: command "ls -la"
@@ -44,8 +75,8 @@ EXAMPLES:
       command: z.string().describe("Shell command to execute"),
     }),
     execute: async ({ command }) => {
-      if (!isSafe(command)) {
-        return `Blocked: "${command}" requires approval. Only safe commands (${safePrefixes.join(", ")}) run automatically.`;
+      if (requiresApproval({ command })) {
+        return `Blocked: "${command}" requires approval.`;
       }
       const { stdout, exitCode } = await operations.exec(command);
       if (exitCode !== 0) return `Exit ${exitCode}: ${stdout}`;
@@ -72,7 +103,8 @@ const localOps: BashOperations = {
   },
 };
 
-const bash = createBashTool(localOps, SAFE_PREFIXES);
+// 工廠模式切換環境
+const bash = createBashTool(localOps, createApproval(approvalConfigFromEnv()));
 
 const read = tool({
   description: `Read a file from the project. Returns numbered lines.
