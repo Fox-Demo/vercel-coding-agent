@@ -49,13 +49,23 @@ const agent = new ToolLoopAgent({
 });
 
 const prompt = process.argv.slice(3).join(" ") || "Hello!";
-const lifecycle: SandboxLifecycle = {};
-const { text, steps } = await withSandbox(sandbox, lifecycle, () => agent.generate({ prompt }));
-
-steps.forEach((step, i) => {
-  for (const call of step.toolCalls) {
-    console.error(`[step ${i + 1}] ${call.toolName}(${JSON.stringify(call.input)})`);
-  }
+// LIFECYCLE_LOG=1 時印出 hook 呼叫，確認它們包住 agent 的工作；預設維持空的 lifecycle
+const lifecycle: SandboxLifecycle =
+  process.env.LIFECYCLE_LOG === "1"
+    ? {
+        afterStart: async (sb) => console.error(`[lifecycle] after start: ${sb.type}`),
+        beforeStop: async (sb) => console.error(`[lifecycle] before stop: ${sb.type}`),
+      }
+    : {};
+const { text, steps } = await withSandbox(sandbox, lifecycle, async () => {
+  const result = await agent.generate({ prompt });
+  // 在 sandbox 還開著時印出，log 順序才會反映實際的 afterStart → 工作 → beforeStop
+  result.steps.forEach((step, i) => {
+    for (const call of step.toolCalls) {
+      console.error(`[step ${i + 1}] ${call.toolName}(${JSON.stringify(call.input)})`);
+    }
+  });
+  return result;
 });
 
 console.log(text);
