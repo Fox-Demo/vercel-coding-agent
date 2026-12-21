@@ -12,12 +12,17 @@ const SAFE_PREFIXES = [
   "head", "tail", "wc", "git log", "git status", "git diff",
 ];
 
-function isSafe(command: string): boolean {
-  return SAFE_PREFIXES.some((p) => command.trim().startsWith(p));
+interface BashOperations {
+  exec(command: string): Promise<{ stdout: string; exitCode: number }>;
 }
 
-const bash = tool({
-  description: `Execute a shell command in the working directory. Returns stdout, or the exit code with output on failure.
+function createBashTool(operations: BashOperations, safePrefixes: string[]) {
+  function isSafe(command: string): boolean {
+    return safePrefixes.some((p) => command.trim().startsWith(p));
+  }
+
+  return tool({
+    description: `Execute a shell command in the working directory. Returns stdout, or the exit code with output on failure.
 
 WHEN TO USE: listing files and directories, git operations (status, log, diff),
   checking which binaries are installed, counting lines or files.
@@ -27,33 +32,47 @@ WHEN NOT TO USE: reading file contents (use read instead).
 
 DO NOT USE FOR: reading files (use read), searching code (use grep).
 
-USAGE: command is a single shell string, run in the working directory with a 30s timeout.
-  Only commands starting with an allowlisted prefix (${SAFE_PREFIXES.join(", ")}) run;
+USAGE: command is a single shell string, run in the working directory.
+  Only commands starting with an allowlisted prefix (${safePrefixes.join(", ")}) run;
   anything else is blocked and returns a clear error message.
 
 EXAMPLES:
   - List files: command "ls -la"
   - Check git status: command "git status"
   - Show recent commits: command "git log --oneline -5"`,
-  inputSchema: z.object({
-    command: z.string().describe("Shell command to execute"),
-  }),
-  execute: async ({ command }) => {
-    if (!isSafe(command)) {
-      return `Blocked: "${command}" requires approval. Only safe commands (${SAFE_PREFIXES.join(", ")}) run automatically.`;
-    }
+    inputSchema: z.object({
+      command: z.string().describe("Shell command to execute"),
+    }),
+    execute: async ({ command }) => {
+      if (!isSafe(command)) {
+        return `Blocked: "${command}" requires approval. Only safe commands (${safePrefixes.join(", ")}) run automatically.`;
+      }
+      const { stdout, exitCode } = await operations.exec(command);
+      if (exitCode !== 0) return `Exit ${exitCode}: ${stdout}`;
+      return stdout || "(no output)";
+    },
+  });
+}
+
+const localOps: BashOperations = {
+  exec: async (command) => {
     try {
       const stdout = execSync(command, {
         cwd,
         encoding: "utf-8",
         timeout: 30_000,
       });
-      return stdout || "(no output)";
+      return { stdout, exitCode: 0 };
     } catch (e: any) {
-      return `Exit ${e.status ?? 1}: ${e.stdout || e.stderr || e.message || ""}`;
+      return {
+        stdout: e.stdout || e.stderr || e.message || "",
+        exitCode: e.status ?? 1,
+      };
     }
   },
-});
+};
+
+const bash = createBashTool(localOps, SAFE_PREFIXES);
 
 const read = tool({
   description: `Read a file from the project. Returns numbered lines.
