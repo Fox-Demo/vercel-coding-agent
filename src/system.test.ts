@@ -14,6 +14,13 @@ test("includes project instructions only when projectContext is set", () => {
   assert.doesNotMatch(buildSystemPrompt(base), /# Project Instructions/);
 });
 
+test("includes the verification contract before project instructions", () => {
+  const prompt = buildSystemPrompt({ ...base, projectContext: "Use bun." });
+  assert.match(prompt, /# Verification/);
+  assert.match(prompt, /Do NOT claim "tests pass" without running them\./);
+  assert.ok(prompt.indexOf("# Verification") < prompt.indexOf("# Project Instructions"));
+});
+
 test("lists the tools that are wired up", () => {
   assert.match(buildSystemPrompt(base), /Available tools: read, grep/);
 });
