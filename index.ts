@@ -29,8 +29,10 @@ WHEN NOT TO USE: reading file contents (use read instead).
 
 DO NOT USE FOR: reading files (use read), searching code (use grep).
 
-USAGE: command is a single shell string, run in the working directory.
-  Commands not approved by the approval policy are blocked and return a clear error message.
+USAGE: command is a single shell string, already run in the working directory.
+  Do NOT prefix commands with cd. Pipes, redirects, and chaining (|, >, ;, &&)
+  require approval, so run one plain command per call.
+  Commands not approved by the approval policy are blocked and do NOT run.
 
 EXAMPLES:
   - List files: command "ls -la"
@@ -41,7 +43,7 @@ EXAMPLES:
     }),
     execute: async ({ command }) => {
       if (requiresApproval({ command })) {
-        return `Blocked: "${command}" requires approval.`;
+        return `Blocked: "${command}" requires approval. It did NOT run. Report it as blocked; do not claim it succeeded.`;
       }
       const { stdout, exitCode } = await operations.exec(command);
       if (exitCode !== 0) return `Exit ${exitCode}: ${stdout}`;
@@ -172,6 +174,7 @@ EXAMPLES:
 });
 
 const tools = { read, grep, bash };
+const MAX_STEPS = 10;
 
 const agent = new ToolLoopAgent({
   model: anthropic("claude-haiku-4-5"),
@@ -181,7 +184,7 @@ const agent = new ToolLoopAgent({
     toolNames: Object.keys(tools),
   }),
   tools,
-  stopWhen: isStepCount(10),
+  stopWhen: isStepCount(MAX_STEPS),
 });
 
 const prompt = process.argv.slice(3).join(" ") || "Hello!";
@@ -195,3 +198,8 @@ steps.forEach((step, i) => {
 
 console.log(text);
 console.log(`\n(${steps.length} steps)`);
+
+// 最後一步還在呼叫工具，代表是被步數上限切斷，不是自己做完
+if (steps.at(-1)?.finishReason === "tool-calls") {
+  console.error(`⚠ Stopped at the ${MAX_STEPS}-step limit; the task may be incomplete.`);
+}
