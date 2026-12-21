@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Sandbox } from "./sandbox.js";
-import { createBashTool, createGrepTool, createReadTool } from "./tools.js";
+import type { Sandbox } from "../src/sandbox.js";
+import { createBashTool, createGrepTool, createReadTool } from "../src/tools.js";
 
 // 假的 Sandbox：記錄收到的指令，回傳預先設定的結果
 function fakeSandbox(opts: { files?: Record<string, string>; stdout?: string; exitCode?: number } = {}) {

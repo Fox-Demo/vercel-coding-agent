@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createApproval } from "./approval.js";
+import { createApproval } from "../src/approval.js";
 
 const interactive = createApproval({ mode: "interactive" });
 const delegated = createApproval({ mode: "delegated", trust: ["npx tsc", "git status"] });

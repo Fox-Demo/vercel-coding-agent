@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Sandbox, SandboxLifecycle } from "./sandbox.js";
-import { withSandbox } from "./lifecycle.js";
+import type { Sandbox, SandboxLifecycle } from "../src/sandbox.js";
+import { withSandbox } from "../src/lifecycle.js";
 
 // 記錄每個階段被呼叫的順序
 function setup(fail: { afterStart?: boolean; beforeStop?: boolean } = {}) {

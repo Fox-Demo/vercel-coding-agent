@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createLocalSandbox } from "./sandbox-local.js";
+import { createLocalSandbox } from "../src/sandbox-local.js";
 
 const dir = mkdtempSync(join(tmpdir(), "sandbox-local-"));
 writeFileSync(join(dir, "hello.txt"), "hi there");

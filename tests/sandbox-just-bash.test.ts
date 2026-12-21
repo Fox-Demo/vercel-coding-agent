@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createJustBashSandbox } from "./sandbox-just-bash.js";
+import { createJustBashSandbox } from "../src/sandbox-just-bash.js";
 
 const dir = mkdtempSync(join(tmpdir(), "sandbox-just-bash-"));
 writeFileSync(join(dir, "hello.txt"), "hi there");

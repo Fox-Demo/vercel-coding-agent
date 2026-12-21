@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSystemPrompt } from "./system.js";
+import { buildSystemPrompt } from "../src/system.js";
 
 const base = { workingDirectory: "/repo", sandboxType: "local", toolNames: ["read", "grep"] };
 
