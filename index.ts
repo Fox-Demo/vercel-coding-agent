@@ -1,13 +1,19 @@
 import { ToolLoopAgent, isStepCount, tool } from "ai";
 import { z } from "zod";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { execSync } from "node:child_process";
 import { anthropic } from "@ai-sdk/anthropic";
 import { buildSystemPrompt } from "./src/system.js";
 import { approvalConfigFromEnv, createApproval } from "./src/approval.js";
 
 const cwd = resolve(process.argv[2] || process.cwd());
+
+// 專案自己的說明（指令、架構、慣例），有 AGENTS.md 才注入 prompt
+const agentsPath = join(cwd, "AGENTS.md");
+const projectContext = existsSync(agentsPath)
+  ? readFileSync(agentsPath, "utf-8")
+  : undefined;
 
 // Bash 的操作環境
 interface BashOperations {
@@ -182,6 +188,7 @@ const agent = new ToolLoopAgent({
     workingDirectory: cwd,
     sandboxType: "local",
     toolNames: Object.keys(tools),
+    projectContext,
   }),
   tools,
   stopWhen: isStepCount(MAX_STEPS),
