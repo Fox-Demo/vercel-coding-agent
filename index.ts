@@ -6,6 +6,8 @@ import { buildSystemPrompt } from "./src/system.js";
 import { approvalConfigFromEnv, createApproval } from "./src/approval.js";
 import { createJustBashSandbox } from "./src/sandbox-just-bash.js";
 import { createLocalSandbox } from "./src/sandbox-local.js";
+import type { SandboxLifecycle } from "./src/sandbox.js";
+import { withSandbox } from "./src/lifecycle.js";
 import { createBashTool, createGrepTool, createReadTool } from "./src/tools.js";
 
 const cwd = resolve(process.argv[2] || process.cwd());
@@ -47,8 +49,8 @@ const agent = new ToolLoopAgent({
 });
 
 const prompt = process.argv.slice(3).join(" ") || "Hello!";
-const { text, steps } = await agent.generate({ prompt });
-await sandbox.stop();
+const lifecycle: SandboxLifecycle = {};
+const { text, steps } = await withSandbox(sandbox, lifecycle, () => agent.generate({ prompt }));
 
 steps.forEach((step, i) => {
   for (const call of step.toolCalls) {
