@@ -134,6 +134,34 @@ EXAMPLES:
   });
 }
 
+// 不會等使用者回答：印出問題後回一段「等待回覆」的字串，讓 model 停下來把問題交給使用者
+export function createAskUserTool() {
+  return tool({
+    description: `Ask the user a multiple-choice question.
+
+WHEN TO USE: scoping ambiguous tasks, choosing between approaches,
+  resolving a missing detail before acting.
+
+WHEN NOT TO USE: you already have enough context to proceed.
+
+DO NOT USE FOR: rhetorical questions or progress updates.`,
+    inputSchema: z.object({
+      question: z.string().describe("The question to ask the user"),
+      options: z
+        .array(z.string())
+        .min(2)
+        .max(4)
+        .describe("Two to four options for the user to pick from"),
+    }),
+    execute: async ({ question, options }) => {
+      const formatted = options.map((o, i) => `${i + 1}. ${o}`).join("\n");
+      // 走 stderr，跟其他 log 一樣不混進 agent 的最終輸出
+      console.error(`\nQuestion: ${question}\n${formatted}\n`);
+      return `Asked: "${question}"\nOptions:\n${formatted}\n\n(Awaiting user response.)`;
+    },
+  });
+}
+
 type ParentTools = {
   read: ReturnType<typeof createReadTool>;
   grep: ReturnType<typeof createGrepTool>;
@@ -207,7 +235,7 @@ Executor: implementation with a stronger model; bash only runs ${EXECUTOR_TRUST.
 
 WHEN TO USE: research across many files (explorer), bulk implementation (executor).
 
-WHEN NOT TO USE: ambiguous requirements (ask the user first),
+WHEN NOT TO USE: ambiguous requirements (use askUser first),
   architectural decisions (you decide, then delegate precise instructions).
 
 DO NOT USE FOR: single-step tasks you can do directly. Subagents never ask questions.`,

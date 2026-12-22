@@ -24,3 +24,10 @@ test("includes the verification contract before project instructions", () => {
 test("lists the tools that are wired up", () => {
   assert.match(buildSystemPrompt(base), /Available tools: read, grep/);
 });
+
+test("tells the agent to ask on ambiguous tasks and act directly on specific ones", () => {
+  const prompt = buildSystemPrompt(base);
+  assert.match(prompt, /# Handling Ambiguity/);
+  assert.match(prompt, /Use askUser to let the user choose\. Do NOT guess\./);
+  assert.match(prompt, /do not\s+need askUser\. Act directly\./);
+});

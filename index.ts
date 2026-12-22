@@ -9,7 +9,13 @@ import { createLocalSandbox } from "./src/sandbox-local.js";
 import type { SandboxLifecycle } from "./src/sandbox.js";
 import { withSandbox } from "./src/lifecycle.js";
 import { addCacheControl } from "./src/cache.js";
-import { createBashTool, createGrepTool, createReadTool, createTaskTool } from "./src/tools.js";
+import {
+  createAskUserTool,
+  createBashTool,
+  createGrepTool,
+  createReadTool,
+  createTaskTool,
+} from "./src/tools.js";
 
 const cwd = resolve(process.argv[2] || process.cwd());
 
@@ -36,7 +42,9 @@ const bash = createBashTool(sandbox, createApproval(approvalConfigFromEnv()));
 
 const task = createTaskTool(sandbox, { read, grep });
 
-const tools = { read, grep, bash, task };
+const askUser = createAskUserTool();
+
+const tools = { read, grep, bash, task, askUser };
 const MAX_STEPS = 10;
 // PRUNE=0 時關掉修剪、只標快取，用來對照修剪對快取命中的影響；預設維持修剪
 const prune = process.env.PRUNE !== "0";

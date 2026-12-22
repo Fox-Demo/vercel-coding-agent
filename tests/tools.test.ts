@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Sandbox } from "../src/sandbox.js";
-import { createBashTool, createGrepTool, createReadTool } from "../src/tools.js";
+import { createAskUserTool, createBashTool, createGrepTool, createReadTool } from "../src/tools.js";
 
 // 假的 Sandbox：記錄收到的指令，回傳預先設定的結果
 function fakeSandbox(opts: { files?: Record<string, string>; stdout?: string; exitCode?: number } = {}) {
@@ -72,4 +72,22 @@ test("bash returns stdout, or the exit code on failure", async () => {
   assert.equal(await ok.execute!({ command: "echo hi" }, call), "hi\n");
   const fail = createBashTool(fakeSandbox({ stdout: "boom", exitCode: 2 }).sandbox, () => false);
   assert.equal(await fail.execute!({ command: "false" }, call), "Exit 2: boom");
+});
+
+test("askUser numbers the options and returns a pending-question string", async () => {
+  const askUser = createAskUserTool();
+  const out = await askUser.execute!(
+    { question: "Which auth?", options: ["OAuth", "JWT"] },
+    { toolCallId: "t", messages: [], context: {} },
+  );
+  assert.equal(out, 'Asked: "Which auth?"\nOptions:\n1. OAuth\n2. JWT\n\n(Awaiting user response.)');
+});
+
+test("askUser only accepts two to four options", () => {
+  const schema = createAskUserTool().inputSchema as unknown as { safeParse(v: unknown): { success: boolean } };
+  const ask = (n: number) => schema.safeParse({ question: "q", options: Array.from({ length: n }, (_, i) => `o${i}`) });
+  assert.equal(ask(1).success, false);
+  assert.equal(ask(2).success, true);
+  assert.equal(ask(4).success, true);
+  assert.equal(ask(5).success, false);
 });
