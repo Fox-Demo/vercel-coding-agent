@@ -33,7 +33,7 @@ EXAMPLES:
     execute: async ({ path: filePath, offset, limit }) => {
       const content = await sandbox.readFile(filePath);
       let lines = content.split("\n");
-j
+
       if (offset) lines = lines.slice(offset - 1);
       if (limit) lines = lines.slice(0, limit);
 
