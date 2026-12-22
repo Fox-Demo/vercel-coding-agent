@@ -46,6 +46,13 @@ const agent = new ToolLoopAgent({
   }),
   tools,
   stopWhen: isStepCount(MAX_STEPS),
+  // 每步都會重送完整訊息歷史，input tokens 應隨步數爬升；走 stderr 免得混進 agent 輸出
+  // stepNumber 從 0 起算，+1 對齊下方 [step N] 的編號
+  onStepEnd: ({ usage, stepNumber }) => {
+    console.error(
+      `[tokens] step ${stepNumber + 1}: ${usage.inputTokens} input, ${usage.outputTokens} output`,
+    );
+  },
 });
 
 const prompt = process.argv.slice(3).join(" ") || "Hello!";
