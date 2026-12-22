@@ -1,4 +1,5 @@
-import { tool } from "ai";
+import { ToolLoopAgent, isStepCount, tool, type LanguageModel } from "ai";
+import { anthropic } from "@ai-sdk/anthropic";
 import { z } from "zod";
 import { resolve } from "node:path";
 import type { Sandbox } from "./sandbox.js";
@@ -128,6 +129,52 @@ EXAMPLES:
       const { stdout, exitCode } = await sandbox.exec(command);
       if (exitCode !== 0) return `Exit ${exitCode}: ${stdout}`;
       return stdout || "(no output)";
+    },
+  });
+}
+
+const EXPLORER_MAX_STEPS = 5;
+
+// 唯讀的 explorer subagent：只拿得到 read 和 grep，不能寫檔、不能跑 bash
+// 每次呼叫都建新的 agent，研究過程的 tool call 留在 subagent 裡，只把結論回給 parent
+export function createTaskTool(
+  sandbox: Sandbox,
+  parentTools: {
+    read: ReturnType<typeof createReadTool>;
+    grep: ReturnType<typeof createGrepTool>;
+  },
+  model: LanguageModel = anthropic("claude-haiku-4-5"),
+) {
+  return tool({
+    description: `Delegate research to a read-only subagent.
+
+WHEN TO USE: investigating a codebase, finding patterns, gathering context
+  across many files.
+
+WHEN NOT TO USE: making changes (the subagent cannot write or run commands).
+
+DO NOT USE FOR: tasks that need decisions or askUser interactions.`,
+    inputSchema: z.object({
+      description: z.string().describe("What the subagent should investigate"),
+    }),
+    execute: async ({ description }) => {
+      const explorer = new ToolLoopAgent({
+        model,
+        instructions: `You are an explorer agent. Investigate and report back concisely.
+Working directory: ${sandbox.workingDirectory}`,
+        tools: { read: parentTools.read, grep: parentTools.grep },
+        stopWhen: isStepCount(EXPLORER_MAX_STEPS),
+      });
+
+      // 工具回字串給 model，subagent 失敗也回錯誤訊息，不要把 parent 的 loop 炸掉
+      try {
+        const { text, steps } = await explorer.generate({ prompt: description });
+        return text
+          ? `[Explorer: ${steps.length} steps]\n${text}`
+          : "(no response from subagent)";
+      } catch (e) {
+        return `Subagent error: ${e instanceof Error ? e.message : String(e)}`;
+      }
     },
   });
 }
