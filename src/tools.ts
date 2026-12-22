@@ -134,13 +134,54 @@ EXAMPLES:
   });
 }
 
-const EXPLORER_MAX_STEPS = 5;
-const EXECUTOR_MAX_STEPS = 15;
+type ParentTools = {
+  read: ReturnType<typeof createReadTool>;
+  grep: ReturnType<typeof createGrepTool>;
+};
+
 // executor 的 bash 只放行驗證用指令；bun test 是這個專案的驗證步驟（見 AGENTS.md）
 const EXECUTOR_TRUST = ["bun test", "npm test", "npm run build", "npx tsc"];
 
+// 唯讀研究：只拿得到 read 和 grep，用快又便宜的 model
+function buildExplorer(
+  sandbox: Sandbox,
+  parentTools: ParentTools,
+  model: LanguageModel = anthropic("claude-haiku-4-5"),
+) {
+  const maxSteps = 5;
+  return new ToolLoopAgent({
+    model,
+    instructions: `You are an explorer agent. Investigate and report back concisely.
+Working directory: ${sandbox.workingDirectory}`,
+    tools: { read: parentTools.read, grep: parentTools.grep },
+    stopWhen: isStepCount(maxSteps),
+  });
+}
+
+// 照指令實作：用較強的 model，bash 走 delegated 模式只信任 EXECUTOR_TRUST
+function buildExecutor(
+  sandbox: Sandbox,
+  parentTools: ParentTools,
+  model: LanguageModel = anthropic("claude-sonnet-5"),
+) {
+  const maxSteps = 15;
+  const bash = createBashTool(sandbox, createApproval({ mode: "delegated", trust: EXECUTOR_TRUST }));
+  return new ToolLoopAgent({
+    model,
+    instructions: `You are an executor agent. Follow instructions precisely.
+Working directory: ${sandbox.workingDirectory}
+Do NOT ask questions. Do NOT explore beyond what's needed. Execute the task.`,
+    tools: { read: parentTools.read, grep: parentTools.grep, bash },
+    stopWhen: isStepCount(maxSteps),
+  });
+}
+
 // 跑一次 subagent，只把結論回給 parent；失敗也回錯誤字串，不要把 parent 的 loop 炸掉
-async function runSubagent(role: "explorer" | "executor", agent: ToolLoopAgent<never, any>, prompt: string) {
+async function runSubagent(
+  role: "explorer" | "executor",
+  agent: ReturnType<typeof buildExplorer | typeof buildExecutor>,
+  prompt: string,
+) {
   const label = role === "explorer" ? "Explorer" : "Executor";
   try {
     const { text, steps } = await agent.generate({ prompt });
@@ -150,36 +191,26 @@ async function runSubagent(role: "explorer" | "executor", agent: ToolLoopAgent<n
   }
 }
 
-// 兩種 subagent，都不問使用者問題，互動只留在 parent：
-// - explorer（預設）：唯讀，只拿得到 read 和 grep，用快又便宜的 model
-// - executor：照指令實作，用較強的 model，bash 走 delegated 模式只信任 EXECUTOR_TRUST
+// 只負責路由：依 subagentType 建對應角色的 agent。兩種角色都不問使用者問題，互動只留在 parent
 // 每次呼叫都建新的 agent，過程中的 tool call 留在 subagent 裡
 export function createTaskTool(
   sandbox: Sandbox,
-  parentTools: {
-    read: ReturnType<typeof createReadTool>;
-    grep: ReturnType<typeof createGrepTool>;
-  },
+  parentTools: ParentTools,
   models: { explorer?: LanguageModel; executor?: LanguageModel } = {},
 ) {
-  const explorerModel = models.explorer ?? anthropic("claude-haiku-4-5");
-  const executorModel = models.executor ?? anthropic("claude-sonnet-5");
-  const executorBash = createBashTool(
-    sandbox,
-    createApproval({ mode: "delegated", trust: EXECUTOR_TRUST }),
-  );
-
   return tool({
     description: `Delegate work to a subagent.
-Explorer (default): read-only research with a fast model.
+Explorer (default): read-only research with a fast model. Use for searching across files,
+  understanding patterns, and gathering context.
 Executor: implementation with a stronger model; bash only runs ${EXECUTOR_TRUST.join(", ")}.
+  Use for focused changes with explicit instructions and a known verification step.
 
 WHEN TO USE: research across many files (explorer), bulk implementation (executor).
 
 WHEN NOT TO USE: ambiguous requirements (ask the user first),
   architectural decisions (you decide, then delegate precise instructions).
 
-DO NOT USE FOR: tasks that need decisions or user interaction; subagents never ask questions.`,
+DO NOT USE FOR: single-step tasks you can do directly. Subagents never ask questions.`,
     inputSchema: z.object({
       description: z.string().describe("Task instructions for the subagent"),
       subagentType: z
@@ -188,26 +219,13 @@ DO NOT USE FOR: tasks that need decisions or user interaction; subagents never a
         .describe("Subagent role"),
     }),
     execute: async ({ description, subagentType }) => {
-      if (subagentType === "executor") {
-        const executor = new ToolLoopAgent({
-          model: executorModel,
-          instructions: `You are an executor agent. Follow instructions precisely.
-Working directory: ${sandbox.workingDirectory}
-Do NOT ask questions. Do NOT explore beyond what's needed. Execute the task.`,
-          tools: { read: parentTools.read, grep: parentTools.grep, bash: executorBash },
-          stopWhen: isStepCount(EXECUTOR_MAX_STEPS),
-        });
-        return runSubagent("executor", executor, description);
-      }
-
-      const explorer = new ToolLoopAgent({
-        model: explorerModel,
-        instructions: `You are an explorer agent. Investigate and report back concisely.
-Working directory: ${sandbox.workingDirectory}`,
-        tools: { read: parentTools.read, grep: parentTools.grep },
-        stopWhen: isStepCount(EXPLORER_MAX_STEPS),
-      });
-      return runSubagent("explorer", explorer, description);
+      // 直接呼叫 execute 時不會套 zod default，subagentType 可能是 undefined，一律當 explorer
+      const role = subagentType === "executor" ? "executor" : "explorer";
+      const agent =
+        role === "executor"
+          ? buildExecutor(sandbox, parentTools, models.executor)
+          : buildExplorer(sandbox, parentTools, models.explorer);
+      return runSubagent(role, agent, description);
     },
   });
 }
