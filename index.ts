@@ -1,4 +1,4 @@
-import { ToolLoopAgent, isStepCount } from "ai";
+import { ToolLoopAgent, isStepCount, pruneMessages } from "ai";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { anthropic } from "@ai-sdk/anthropic";
@@ -46,7 +46,12 @@ const agent = new ToolLoopAgent({
   }),
   tools,
   stopWhen: isStepCount(MAX_STEPS),
-  // 每步都會重送完整訊息歷史，input tokens 應隨步數爬升；走 stderr 免得混進 agent 輸出
+  // 每步送出前砍掉最後 3 則訊息之前的 tool call/result，input tokens 才不會隨步數線性成長
+  // 要在 prepareStep 做：prepareCall 只在 loop 開始前跑一次，那時還沒有東西可砍
+  prepareStep: ({ messages }) => ({
+    messages: pruneMessages({ messages, toolCalls: "before-last-3-messages" }),
+  }),
+  // 每步的 token 用量，用來觀察上面的修剪是否壓住 input 成長；走 stderr 免得混進 agent 輸出
   // stepNumber 從 0 起算，+1 對齊下方 [step N] 的編號
   onStepEnd: ({ usage, stepNumber }) => {
     console.error(
