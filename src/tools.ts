@@ -3,6 +3,7 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { z } from "zod";
 import { resolve } from "node:path";
 import type { Sandbox } from "./sandbox.js";
+import { createApproval } from "./approval.js";
 
 const MAX_LINES = 500;
 const MAX_MATCHES = 50;
@@ -134,47 +135,79 @@ EXAMPLES:
 }
 
 const EXPLORER_MAX_STEPS = 5;
+const EXECUTOR_MAX_STEPS = 15;
+// executor 的 bash 只放行驗證用指令；bun test 是這個專案的驗證步驟（見 AGENTS.md）
+const EXECUTOR_TRUST = ["bun test", "npm test", "npm run build", "npx tsc"];
 
-// 唯讀的 explorer subagent：只拿得到 read 和 grep，不能寫檔、不能跑 bash
-// 每次呼叫都建新的 agent，研究過程的 tool call 留在 subagent 裡，只把結論回給 parent
+// 跑一次 subagent，只把結論回給 parent；失敗也回錯誤字串，不要把 parent 的 loop 炸掉
+async function runSubagent(role: "explorer" | "executor", agent: ToolLoopAgent<never, any>, prompt: string) {
+  const label = role === "explorer" ? "Explorer" : "Executor";
+  try {
+    const { text, steps } = await agent.generate({ prompt });
+    return text ? `[${label}: ${steps.length} steps]\n${text}` : `(no response from ${role})`;
+  } catch (e) {
+    return `${label} error: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+// 兩種 subagent，都不問使用者問題，互動只留在 parent：
+// - explorer（預設）：唯讀，只拿得到 read 和 grep，用快又便宜的 model
+// - executor：照指令實作，用較強的 model，bash 走 delegated 模式只信任 EXECUTOR_TRUST
+// 每次呼叫都建新的 agent，過程中的 tool call 留在 subagent 裡
 export function createTaskTool(
   sandbox: Sandbox,
   parentTools: {
     read: ReturnType<typeof createReadTool>;
     grep: ReturnType<typeof createGrepTool>;
   },
-  model: LanguageModel = anthropic("claude-haiku-4-5"),
+  models: { explorer?: LanguageModel; executor?: LanguageModel } = {},
 ) {
+  const explorerModel = models.explorer ?? anthropic("claude-haiku-4-5");
+  const executorModel = models.executor ?? anthropic("claude-sonnet-5");
+  const executorBash = createBashTool(
+    sandbox,
+    createApproval({ mode: "delegated", trust: EXECUTOR_TRUST }),
+  );
+
   return tool({
-    description: `Delegate research to a read-only subagent.
+    description: `Delegate work to a subagent.
+Explorer (default): read-only research with a fast model.
+Executor: implementation with a stronger model; bash only runs ${EXECUTOR_TRUST.join(", ")}.
 
-WHEN TO USE: investigating a codebase, finding patterns, gathering context
-  across many files.
+WHEN TO USE: research across many files (explorer), bulk implementation (executor).
 
-WHEN NOT TO USE: making changes (the subagent cannot write or run commands).
+WHEN NOT TO USE: ambiguous requirements (ask the user first),
+  architectural decisions (you decide, then delegate precise instructions).
 
-DO NOT USE FOR: tasks that need decisions or askUser interactions.`,
+DO NOT USE FOR: tasks that need decisions or user interaction; subagents never ask questions.`,
     inputSchema: z.object({
-      description: z.string().describe("What the subagent should investigate"),
+      description: z.string().describe("Task instructions for the subagent"),
+      subagentType: z
+        .enum(["explorer", "executor"])
+        .default("explorer")
+        .describe("Subagent role"),
     }),
-    execute: async ({ description }) => {
+    execute: async ({ description, subagentType }) => {
+      if (subagentType === "executor") {
+        const executor = new ToolLoopAgent({
+          model: executorModel,
+          instructions: `You are an executor agent. Follow instructions precisely.
+Working directory: ${sandbox.workingDirectory}
+Do NOT ask questions. Do NOT explore beyond what's needed. Execute the task.`,
+          tools: { read: parentTools.read, grep: parentTools.grep, bash: executorBash },
+          stopWhen: isStepCount(EXECUTOR_MAX_STEPS),
+        });
+        return runSubagent("executor", executor, description);
+      }
+
       const explorer = new ToolLoopAgent({
-        model,
+        model: explorerModel,
         instructions: `You are an explorer agent. Investigate and report back concisely.
 Working directory: ${sandbox.workingDirectory}`,
         tools: { read: parentTools.read, grep: parentTools.grep },
         stopWhen: isStepCount(EXPLORER_MAX_STEPS),
       });
-
-      // 工具回字串給 model，subagent 失敗也回錯誤訊息，不要把 parent 的 loop 炸掉
-      try {
-        const { text, steps } = await explorer.generate({ prompt: description });
-        return text
-          ? `[Explorer: ${steps.length} steps]\n${text}`
-          : "(no response from subagent)";
-      } catch (e) {
-        return `Subagent error: ${e instanceof Error ? e.message : String(e)}`;
-      }
+      return runSubagent("explorer", explorer, description);
     },
   });
 }
