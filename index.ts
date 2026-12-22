@@ -8,6 +8,7 @@ import { createJustBashSandbox } from "./src/sandbox-just-bash.js";
 import { createLocalSandbox } from "./src/sandbox-local.js";
 import type { SandboxLifecycle } from "./src/sandbox.js";
 import { withSandbox } from "./src/lifecycle.js";
+import { addCacheControl } from "./src/cache.js";
 import { createBashTool, createGrepTool, createReadTool } from "./src/tools.js";
 
 const cwd = resolve(process.argv[2] || process.cwd());
@@ -35,6 +36,8 @@ const bash = createBashTool(sandbox, createApproval(approvalConfigFromEnv()));
 
 const tools = { read, grep, bash };
 const MAX_STEPS = 10;
+// PRUNE=0 時關掉修剪、只標快取，用來對照修剪對快取命中的影響；預設維持修剪
+const prune = process.env.PRUNE !== "0";
 
 const agent = new ToolLoopAgent({
   model: anthropic("claude-haiku-4-5"),
@@ -48,14 +51,17 @@ const agent = new ToolLoopAgent({
   stopWhen: isStepCount(MAX_STEPS),
   // 每步送出前砍掉最後 3 則訊息之前的 tool call/result，input tokens 才不會隨步數線性成長
   // 要在 prepareStep 做：prepareCall 只在 loop 開始前跑一次，那時還沒有東西可砍
+  // 先修剪再標快取：修剪會改變訊息數量，breakpoint 要標在修剪後留下的第一則和最後一則
   prepareStep: ({ messages }) => ({
-    messages: pruneMessages({ messages, toolCalls: "before-last-3-messages" }),
+    messages: addCacheControl(
+      prune ? pruneMessages({ messages, toolCalls: "before-last-3-messages" }) : messages,
+    ),
   }),
-  // 每步的 token 用量，用來觀察上面的修剪是否壓住 input 成長；走 stderr 免得混進 agent 輸出
+  // 每步的 token 用量，用來觀察上面的修剪是否壓住 input 成長、快取有沒有命中；走 stderr 免得混進 agent 輸出
   // stepNumber 從 0 起算，+1 對齊下方 [step N] 的編號
   onStepEnd: ({ usage, stepNumber }) => {
     console.error(
-      `[tokens] step ${stepNumber + 1}: ${usage.inputTokens} input, ${usage.outputTokens} output`,
+      `[tokens] step ${stepNumber + 1}: ${usage.inputTokens} input (${usage.inputTokenDetails.cacheWriteTokens ?? 0} cache write, ${usage.inputTokenDetails.cacheReadTokens ?? 0} cache read), ${usage.outputTokens} output`,
     );
   },
 });
