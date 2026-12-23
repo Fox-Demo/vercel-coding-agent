@@ -21,6 +21,20 @@ test("includes the verification contract before project instructions", () => {
   assert.ok(prompt.indexOf("# Verification") < prompt.indexOf("# Project Instructions"));
 });
 
+test("renders discovered gates as an ordered list", () => {
+  const prompt = buildSystemPrompt({ ...base, verificationCommands: ["npx tsc --noEmit", "npm test"] });
+  assert.match(prompt, /running these gates in order:\n1\. `npx tsc --noEmit`\n2\. `npm test`/);
+});
+
+test("says so when no gates were discovered", () => {
+  assert.match(buildSystemPrompt(base), /\(no verification commands discovered for this project\)/);
+  assert.match(buildSystemPrompt({ ...base, verificationCommands: [] }), /no verification commands discovered/);
+});
+
+test("requires separating caused failures from pre-existing ones", () => {
+  assert.match(buildSystemPrompt(base), /Distinguish failures you caused from failures that were already there/);
+});
+
 test("lists the tools that are wired up", () => {
   assert.match(buildSystemPrompt(base), /Available tools: read, grep/);
 });

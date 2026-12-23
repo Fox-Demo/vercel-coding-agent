@@ -4,6 +4,7 @@ export interface PromptContext {
   toolNames: string[];
   gitBranch?: string;
   projectContext?: string;
+  verificationCommands?: string[];
 }
 
 // 純函式：同樣的 context 一定產生同樣的 prompt
@@ -52,17 +53,25 @@ For tasks with 3+ steps, changes across multiple files, or steps that depend on 
 
 Single-file fixes and simple questions do not need todo. Act directly.`);
 
+  const gates = ctx.verificationCommands?.length
+    ? ctx.verificationCommands.map((c, i) => `${i + 1}. \`${c}\``).join("\n")
+    : "(no verification commands discovered for this project)";
+
   sections.push(`
 # Verification
-After making changes, verify your work:
-1. Run \`npx tsc --noEmit\` when TypeScript is present
-2. Run lint, test, or build commands only if they exist in this project and are allowed by the current approval mode
-3. Report exactly what you ran, what was blocked, and what was unavailable
-4. Do NOT inflate partial verification into a blanket success claim
+After making changes, verify your work by running these gates in order:
+${gates}
 
-Do NOT claim "tests pass" without running them.
-Scope your claims honestly. "Verification was limited because writes were blocked" is honest.
-"All tests pass" when you didn't run them is not.`);
+Run each gate, capture the output, and report what passed and what didn't.
+If a gate is blocked by the approval mode, report it as blocked, not as passed.
+
+Distinguish failures you caused from failures that were already there:
+- "Ran tsc: passed."
+- "Ran npm test: 47 passed, 3 failed. The 3 failures are pre-existing in user.test.ts and unrelated to my changes."
+
+Do NOT claim "tests pass" without running them. Do NOT inflate partial
+verification into a blanket success claim.
+Scope your claims honestly. "Verification was limited because writes were blocked" is honest.`);
 
   if (ctx.projectContext) {
     sections.push(`

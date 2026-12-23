@@ -9,6 +9,7 @@ import { createLocalSandbox } from "./src/sandbox-local.js";
 import type { SandboxLifecycle } from "./src/sandbox.js";
 import { withSandbox } from "./src/lifecycle.js";
 import { addCacheControl } from "./src/cache.js";
+import { discoverGates } from "./src/verification.js";
 import {
   createAskUserTool,
   createBashTool,
@@ -50,6 +51,8 @@ const askUser = createAskUserTool();
 const todo = createTodoTool();
 
 const tools = { read, grep, edit, bash, task, askUser, todo };
+// 驗證關卡從專案的 package.json 找，prompt 裡列的是這個專案真的有的指令，不是通用範例
+const verificationCommands = await discoverGates(sandbox);
 const MAX_STEPS = 10;
 // PRUNE=0 時關掉修剪、只標快取，用來對照修剪對快取命中的影響；預設維持修剪
 const prune = process.env.PRUNE !== "0";
@@ -61,6 +64,7 @@ const agent = new ToolLoopAgent({
     sandboxType: sandbox.type,
     toolNames: Object.keys(tools),
     projectContext,
+    verificationCommands,
   }),
   tools,
   stopWhen: isStepCount(MAX_STEPS),
