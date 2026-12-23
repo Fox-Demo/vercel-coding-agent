@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { anthropic } from "@ai-sdk/anthropic";
 import { buildSystemPrompt } from "./src/system.js";
 import { approvalConfigFromEnv, createApproval } from "./src/approval.js";
-import { parseCliArgs, sandboxFromFlag } from "./src/cli.js";
+import { HELP, parseCliArgs, sandboxFromFlag } from "./src/cli.js";
 import type { SandboxLifecycle } from "./src/sandbox.js";
 import { withSandbox } from "./src/lifecycle.js";
 import { addCacheControl } from "./src/cache.js";
@@ -20,7 +20,12 @@ import {
 } from "./src/tools.js";
 
 // 用法：index.ts [--sandbox=local|just-bash] [--model=<id>] [dir] [prompt...]
-const { sandbox: sandboxFlag, model, cwd, prompt } = parseCliArgs(process.argv.slice(2));
+const { help, sandbox: sandboxFlag, model, cwd, prompt } = parseCliArgs(process.argv.slice(2));
+// 要在建立 sandbox 之前離開，--help 才不會啟動任何後端
+if (help) {
+  console.log(HELP);
+  process.exit(0);
+}
 
 // 專案自己的說明（指令、架構、慣例），有 AGENTS.md 才注入 prompt
 const agentsPath = join(cwd, "AGENTS.md");
