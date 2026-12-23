@@ -1,4 +1,5 @@
-import { ToolLoopAgent, isStepCount, pruneMessages } from "ai";
+import { ToolLoopAgent, isStepCount, pruneMessages, tool } from "ai";
+import { z } from "zod";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { anthropic } from "@ai-sdk/anthropic";
@@ -11,16 +12,7 @@ import { addCacheControl } from "./src/cache.js";
 import { renderChunk } from "./src/render.js";
 import { discoverGates } from "./src/verification.js";
 import { discoverSkills } from "./src/skills.js";
-import {
-  createAskUserTool,
-  createBashTool,
-  createEditTool,
-  createGrepTool,
-  createLoadSkillTool,
-  createReadTool,
-  createTaskTool,
-  createTodoTool,
-} from "./src/tools.js";
+import { createRegistry, registerBuiltins } from "./src/registry.js";
 
 // 用法：index.ts [--sandbox=local|just-bash] [--model=<id>] [dir] [prompt...]
 const { help, sandbox: sandboxFlag, model, cwd, prompt } = parseCliArgs(process.argv.slice(2));
@@ -49,25 +41,48 @@ process.once("SIGINT", async () => {
   }
 });
 
-const read = createReadTool(sandbox);
-const grep = createGrepTool(sandbox);
-const edit = createEditTool(sandbox);
-const bash = createBashTool(sandbox, createApproval(approvalConfigFromEnv()));
-
-const task = createTaskTool(sandbox, { read, grep });
-
-const askUser = createAskUserTool();
-
-const todo = createTodoTool();
-
 // 專案的 skills/ 排在前面，同名時蓋掉 ~/.harness/skills 的全域版本
 const skills = discoverSkills([
   join(cwd, "skills"),
   join(process.env.HOME ?? "", ".harness", "skills"),
 ]);
-const loadSkill = createLoadSkillTool(skills);
 
-const tools = { read, grep, edit, bash, task, askUser, todo, loadSkill };
+const requiresApproval = createApproval(approvalConfigFromEnv());
+const registry = createRegistry();
+registerBuiltins(registry, sandbox, skills, requiresApproval);
+
+// 自訂工具在 builtins 之後登記；deploy 會對外發布，跟 bash 走同一套審核，interactive 模式下會被擋
+registry.register(
+  "deploy",
+  tool({
+    description: `Deploy the project to a target environment.
+
+WHEN TO USE: pushing changes to staging or production.
+
+WHEN NOT TO USE: testing changes (use bash with the test runner instead).
+
+DO NOT USE FOR: anything the user did not explicitly ask to deploy.`,
+    inputSchema: z.object({
+      environment: z.enum(["staging", "production"]),
+    }),
+    execute: async ({ environment }) => {
+      const command = `vercel deploy${environment === "production" ? " --prod" : ""}`;
+      if (requiresApproval({ command })) {
+        return `Blocked: "${command}" requires approval. It did NOT run. Report it as blocked; do not claim it succeeded.`;
+      }
+      const { stdout, exitCode } = await sandbox.exec(command);
+      return exitCode !== 0 ? `Exit ${exitCode}: ${stdout}` : stdout || "(no output)";
+    },
+  }),
+);
+
+registry.register("now", tool({
+  description: "Return the current timestamp",
+  inputSchema: z.object({}),
+  execute: async () => new Date().toISOString(),
+}));
+
+const tools = Object.fromEntries(registry.entries());
 // 驗證關卡從專案的 package.json 找，prompt 裡列的是這個專案真的有的指令，不是通用範例
 const verificationCommands = await discoverGates(sandbox);
 const MAX_STEPS = 10;
@@ -79,7 +94,7 @@ const agent = new ToolLoopAgent({
   instructions: buildSystemPrompt({
     workingDirectory: sandbox.workingDirectory,
     sandboxType: sandbox.type,
-    toolNames: Object.keys(tools),
+    toolNames: registry.list(),
     projectContext,
     verificationCommands,
     skills: skills.map((s) => ({ name: s.name, description: s.description })),
