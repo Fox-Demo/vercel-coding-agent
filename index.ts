@@ -8,6 +8,7 @@ import { HELP, parseCliArgs, sandboxFromFlag } from "./src/cli.js";
 import type { SandboxLifecycle } from "./src/sandbox.js";
 import { withSandbox } from "./src/lifecycle.js";
 import { addCacheControl } from "./src/cache.js";
+import { renderChunk } from "./src/render.js";
 import { discoverGates } from "./src/verification.js";
 import {
   createAskUserTool,
@@ -100,19 +101,20 @@ const lifecycle: SandboxLifecycle =
         beforeStop: async (sb) => console.error(`[lifecycle] before stop: ${sb.type}`),
       }
     : {};
-const { text, steps } = await withSandbox(sandbox, lifecycle, async () => {
-  const result = await agent.generate({ prompt });
-  // 在 sandbox 還開著時印出，log 順序才會反映實際的 afterStart → 工作 → beforeStop
-  result.steps.forEach((step, i) => {
-    for (const call of step.toolCalls) {
-      console.error(`[step ${i + 1}] ${call.toolName}(${JSON.stringify(call.input)})`);
-    }
-  });
-  return result;
+const steps = await withSandbox(sandbox, lifecycle, async () => {
+  // 用 stream 而非 generate：文字和工具呼叫邊發生邊印，不用等整個 loop 跑完才看到東西
+  // 要在 withSandbox 裡把 stream 讀完，工具都還在 sandbox 開著時執行
+  const result = await agent.stream({ prompt });
+  for await (const chunk of result.stream) {
+    renderChunk(chunk, {
+      stdout: (s) => process.stdout.write(s),
+      stderr: (s) => process.stderr.write(s),
+    });
+  }
+  return result.steps;
 });
 
-console.log(text);
-console.log(`\n(${steps.length} steps)`);
+console.log(`\n\n(${steps.length} steps)`);
 
 // 最後一步還在呼叫工具，代表是被步數上限切斷，不是自己做完
 if (steps.at(-1)?.finishReason === "tool-calls") {
