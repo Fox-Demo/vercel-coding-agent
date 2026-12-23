@@ -13,6 +13,11 @@ import { renderChunk } from "./src/render.js";
 import { discoverGates } from "./src/verification.js";
 import { discoverSkills } from "./src/skills.js";
 import { createRegistry, registerBuiltins } from "./src/registry.js";
+import { createEventBus, settle, withToolEvents, type CompactEvent } from "./src/events.js";
+import { registerLogging } from "./src/extensions/logging.js";
+import { registerProtectFiles } from "./src/extensions/protect-files.js";
+import { registerCompactSafety } from "./src/extensions/compact-safety.js";
+import { registerAutoCommit } from "./src/extensions/auto-commit.js";
 
 // 用法：index.ts [--sandbox=local|just-bash] [--model=<id>] [dir] [prompt...]
 const { help, sandbox: sandboxFlag, model, cwd, prompt } = parseCliArgs(process.argv.slice(2));
@@ -82,6 +87,22 @@ registry.register("now", tool({
   execute: async () => new Date().toISOString(),
 }));
 
+// 擴充照註冊順序執行：logging 排最前面，才記得到之後被 protect-files 擋下的呼叫
+// protect-files、compact-safety 預設開；logging、auto-commit 會吵或會動 git，要明確打開
+const bus = createEventBus();
+if (process.env.EXT_LOG === "1") registerLogging(bus);
+registerProtectFiles(bus);
+registerCompactSafety(bus);
+if (process.env.AUTO_COMMIT === "1") registerAutoCommit(bus);
+// LIFECYCLE_LOG=1 時印出 session 開始和結束，確認它們包住 agent 的工作
+if (process.env.LIFECYCLE_LOG === "1") {
+  bus.on("session_start", async ({ sandbox }) => console.error(`[lifecycle] after start: ${sandbox.type}`));
+  bus.on("session_shutdown", async ({ sandbox }) => console.error(`[lifecycle] before stop: ${sandbox.type}`));
+}
+
+// 每個工具都包一層，執行前後發 tool_call / tool_result；task 的 subagent 用自己的工具，不經過這層
+for (const [name, t] of registry.entries()) registry.register(name, withToolEvents(name, t, bus));
+
 const tools = Object.fromEntries(registry.entries());
 // 驗證關卡從專案的 package.json 找，prompt 裡列的是這個專案真的有的指令，不是通用範例
 const verificationCommands = await discoverGates(sandbox);
@@ -89,26 +110,36 @@ const MAX_STEPS = 10;
 // PRUNE=0 時關掉修剪、只標快取，用來對照修剪對快取命中的影響；預設維持修剪
 const prune = process.env.PRUNE !== "0";
 
+const instructions = buildSystemPrompt({
+  workingDirectory: sandbox.workingDirectory,
+  sandboxType: sandbox.type,
+  toolNames: registry.list(),
+  projectContext,
+  verificationCommands,
+  skills: skills.map((s) => ({ name: s.name, description: s.description })),
+});
+
 const agent = new ToolLoopAgent({
   model: anthropic(model),
-  instructions: buildSystemPrompt({
-    workingDirectory: sandbox.workingDirectory,
-    sandboxType: sandbox.type,
-    toolNames: registry.list(),
-    projectContext,
-    verificationCommands,
-    skills: skills.map((s) => ({ name: s.name, description: s.description })),
-  }),
+  instructions,
   tools,
   stopWhen: isStepCount(MAX_STEPS),
   // 每步送出前砍掉最後 3 則訊息之前的 tool call/result，input tokens 才不會隨步數線性成長
   // 要在 prepareStep 做：prepareCall 只在 loop 開始前跑一次，那時還沒有東西可砍
   // 先修剪再標快取：修剪會改變訊息數量，breakpoint 要標在修剪後留下的第一則和最後一則
-  prepareStep: ({ messages }) => ({
-    messages: addCacheControl(
-      prune ? pruneMessages({ messages, toolCalls: "before-last-3-messages" }) : messages,
-    ),
-  }),
+  // 修剪前發 session_before_compact：擴充可以改 messages 或 instructions，block 則跳過這一步的修剪
+  // instructions 每步都從原始 prompt 重算，擴充補的內容不會一步一步疊上去
+  prepareStep: async ({ messages }) => {
+    if (!prune) return { messages: addCacheControl(messages) };
+    const compact = settle<CompactEvent>(
+      { messages, instructions },
+      await bus.emit("session_before_compact", { messages, instructions }),
+    );
+    const kept = compact.blocked
+      ? compact.data.messages
+      : pruneMessages({ messages: compact.data.messages, toolCalls: "before-last-3-messages" });
+    return { instructions: compact.data.instructions, messages: addCacheControl(kept) };
+  },
   // 每步的 token 用量，用來觀察上面的修剪是否壓住 input 成長、快取有沒有命中；走 stderr 免得混進 agent 輸出
   // stepNumber 從 0 起算，+1 對齊下方 [step N] 的編號
   onStepEnd: ({ usage, stepNumber }) => {
@@ -118,14 +149,11 @@ const agent = new ToolLoopAgent({
   },
 });
 
-// LIFECYCLE_LOG=1 時印出 hook 呼叫，確認它們包住 agent 的工作；預設維持空的 lifecycle
-const lifecycle: SandboxLifecycle =
-  process.env.LIFECYCLE_LOG === "1"
-    ? {
-        afterStart: async (sb) => console.error(`[lifecycle] after start: ${sb.type}`),
-        beforeStop: async (sb) => console.error(`[lifecycle] before stop: ${sb.type}`),
-      }
-    : {};
+// lifecycle hooks 只負責在對的時間點發事件，要做什麼交給訂閱者
+const lifecycle: SandboxLifecycle = {
+  afterStart: async (sb) => { await bus.emit("session_start", { sandbox: sb }); },
+  beforeStop: async (sb) => { await bus.emit("session_shutdown", { sandbox: sb }); },
+};
 const steps = await withSandbox(sandbox, lifecycle, async () => {
   // 用 stream 而非 generate：文字和工具呼叫邊發生邊印，不用等整個 loop 跑完才看到東西
   // 要在 withSandbox 裡把 stream 讀完，工具都還在 sandbox 開著時執行
