@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLocalSandbox } from "../src/sandbox-local.js";
@@ -18,8 +18,14 @@ test("readFile resolves paths against dir", async () => {
   assert.equal(await sandbox.readFile("hello.txt"), "hi there");
 });
 
+test("writeFile writes to disk relative to dir", async () => {
+  await sandbox.writeFile("out.txt", "written");
+  assert.equal(readFileSync(join(dir, "out.txt"), "utf-8"), "written");
+  assert.equal(await sandbox.readFile("out.txt"), "written");
+});
+
 test("exec runs in dir and returns stdout with exit code 0", async () => {
-  assert.deepEqual(await sandbox.exec("ls"), { stdout: "hello.txt\n", exitCode: 0 });
+  assert.deepEqual(await sandbox.exec("ls hello.txt"), { stdout: "hello.txt\n", exitCode: 0 });
 });
 
 test("exec returns a non-zero exit code instead of throwing", async () => {

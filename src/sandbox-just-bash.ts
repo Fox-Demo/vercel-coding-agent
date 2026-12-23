@@ -14,6 +14,7 @@ export async function createJustBashSandbox(dir: string): Promise<Sandbox> {
     // 工具和 prompt 看到的是虛擬路徑；真實路徑 dir 只用在 overlayRoot
     workingDirectory: MOUNT,
     readFile: async (p) => jb.readFile(posix.resolve(MOUNT, p)),
+    writeFile: async (p, content) => jb.writeFiles({ [posix.resolve(MOUNT, p)]: content }),
     exec: async (command) => {
       const cmd = await jb.runCommand(command, { cwd: MOUNT });
       const finished = await cmd.wait();

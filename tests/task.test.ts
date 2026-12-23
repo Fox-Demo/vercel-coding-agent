@@ -13,6 +13,7 @@ const sandbox: Sandbox = {
     if (path === "a.ts") return 'import { z } from "zod";';
     throw new Error(`ENOENT: ${path}`);
   },
+  writeFile: async () => {},
   exec: async (command) => {
     executed.push(command);
     return { stdout: "", exitCode: 1 };
@@ -79,7 +80,7 @@ const bashStep = (id: string, command: string): LanguageModelV4GenerateResult =>
   content: [{ type: "tool-call", toolCallId: id, toolName: "bash", input: JSON.stringify({ command }) }],
 });
 
-test("task executor gets bash with delegated trust and returns its summary", async () => {
+test("task executor gets edit and bash with delegated trust and returns its summary", async () => {
   executed.length = 0;
   const explorer = new MockLanguageModelV4({ doGenerate: [textStep("unused")] });
   const executor = new MockLanguageModelV4({
@@ -93,7 +94,7 @@ test("task executor gets bash with delegated trust and returns its summary", asy
   assert.equal(out, "[Executor: 3 steps]\ntsc ran");
   assert.equal(explorer.doGenerateCalls.length, 0);
   const offered = executor.doGenerateCalls[0].tools?.map((t) => t.name);
-  assert.deepEqual(offered?.sort(), ["bash", "grep", "read"]);
+  assert.deepEqual(offered?.sort(), ["bash", "edit", "grep", "read"]);
   // trust 清單內的指令會跑，清單外的被擋下、不會碰到 sandbox
   assert.deepEqual(executed, ["npx tsc --noEmit"]);
   assert.match(JSON.stringify(executor.doGenerateCalls[2].prompt), /Blocked: \\"rm -rf src\\"/);

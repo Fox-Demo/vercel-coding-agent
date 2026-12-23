@@ -12,6 +12,7 @@ import { addCacheControl } from "./src/cache.js";
 import {
   createAskUserTool,
   createBashTool,
+  createEditTool,
   createGrepTool,
   createReadTool,
   createTaskTool,
@@ -39,6 +40,7 @@ console.error(`Sandbox: ${sandbox.type}`);
 
 const read = createReadTool(sandbox);
 const grep = createGrepTool(sandbox);
+const edit = createEditTool(sandbox);
 const bash = createBashTool(sandbox, createApproval(approvalConfigFromEnv()));
 
 const task = createTaskTool(sandbox, { read, grep });
@@ -47,7 +49,7 @@ const askUser = createAskUserTool();
 
 const todo = createTodoTool();
 
-const tools = { read, grep, bash, task, askUser, todo };
+const tools = { read, grep, edit, bash, task, askUser, todo };
 const MAX_STEPS = 10;
 // PRUNE=0 時關掉修剪、只標快取，用來對照修剪對快取命中的影響；預設維持修剪
 const prune = process.env.PRUNE !== "0";

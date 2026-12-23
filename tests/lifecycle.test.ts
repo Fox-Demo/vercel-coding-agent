@@ -10,6 +10,7 @@ function setup(fail: { afterStart?: boolean; beforeStop?: boolean } = {}) {
     type: "fake",
     workingDirectory: "/repo",
     readFile: async () => "",
+    writeFile: async () => {},
     exec: async () => ({ stdout: "", exitCode: 0 }),
     stop: async () => { calls.push("stop"); },
   };

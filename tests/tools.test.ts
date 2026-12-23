@@ -1,18 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Sandbox } from "../src/sandbox.js";
-import { createAskUserTool, createBashTool, createGrepTool, createReadTool, createTodoTool } from "../src/tools.js";
+import { createAskUserTool, createBashTool, createEditTool, createGrepTool, createReadTool, createTodoTool } from "../src/tools.js";
 
 // 假的 Sandbox：記錄收到的指令，回傳預先設定的結果
 function fakeSandbox(opts: { files?: Record<string, string>; stdout?: string; exitCode?: number } = {}) {
   const commands: string[] = [];
+  const files = { ...opts.files };
   const sandbox: Sandbox = {
     type: "fake",
     workingDirectory: "/repo",
     readFile: async (path) => {
-      const content = opts.files?.[path];
+      const content = files[path];
       if (content === undefined) throw new Error(`ENOENT: ${path}`);
       return content;
+    },
+    writeFile: async (path, content) => {
+      files[path] = content;
     },
     exec: async (command) => {
       commands.push(command);
@@ -20,7 +24,7 @@ function fakeSandbox(opts: { files?: Record<string, string>; stdout?: string; ex
     },
     stop: async () => {},
   };
-  return { sandbox, commands };
+  return { sandbox, commands, files };
 }
 
 const call = { toolCallId: "t", messages: [], context: {} };
@@ -38,6 +42,46 @@ test("read caps output at 500 lines", async () => {
   const out = (await createReadTool(sandbox).execute!({ path: "big.ts" }, call)) as string;
   assert.equal(out.split("\n").length, 501);
   assert.match(out, /truncated at 500 lines/);
+});
+
+test("edit replaces a unique exact string and writes the file back", async () => {
+  const { sandbox, files } = fakeSandbox({ files: { "a.ts": "const a = 1;\nconst b = 2;\n" } });
+  const out = await createEditTool(sandbox).execute!(
+    { path: "a.ts", oldString: "const b = 2;", newString: "const b = 3;" },
+    call,
+  );
+  assert.equal(out, "Edited a.ts: replaced 1 occurrence.");
+  assert.equal(files["a.ts"], "const a = 1;\nconst b = 3;\n");
+});
+
+test("edit refuses ambiguous matches unless replaceAll is set", async () => {
+  const { sandbox, files } = fakeSandbox({ files: { "a.ts": "foo();\nfoo();\n" } });
+  const edit = createEditTool(sandbox);
+  assert.match(
+    (await edit.execute!({ path: "a.ts", oldString: "foo", newString: "bar" }, call)) as string,
+    /matches 2 times/,
+  );
+  assert.equal(files["a.ts"], "foo();\nfoo();\n");
+  assert.equal(
+    await edit.execute!({ path: "a.ts", oldString: "foo", newString: "bar", replaceAll: true }, call),
+    "Edited a.ts: replaced 2 occurrences.",
+  );
+  assert.equal(files["a.ts"], "bar();\nbar();\n");
+});
+
+test("edit reports missing, empty, and no-op oldString without writing", async () => {
+  const { sandbox, files } = fakeSandbox({ files: { "a.ts": "x" } });
+  const edit = createEditTool(sandbox);
+  assert.match((await edit.execute!({ path: "a.ts", oldString: "y", newString: "z" }, call)) as string, /not found/);
+  assert.match((await edit.execute!({ path: "a.ts", oldString: "", newString: "z" }, call)) as string, /empty/);
+  assert.match((await edit.execute!({ path: "a.ts", oldString: "x", newString: "x" }, call)) as string, /identical/);
+  assert.equal(files["a.ts"], "x");
+});
+
+test("edit inserts newString literally, without $ replacement patterns", async () => {
+  const { sandbox, files } = fakeSandbox({ files: { "a.ts": "price" } });
+  await createEditTool(sandbox).execute!({ path: "a.ts", oldString: "price", newString: "$& $1 $$" }, call);
+  assert.equal(files["a.ts"], "$& $1 $$");
 });
 
 test("grep searches the sandbox working directory", async () => {

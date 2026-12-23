@@ -34,3 +34,10 @@ test("writes stay in memory and never touch the real directory", async () => {
   assert.equal(existsSync(join(dir, "scratch.txt")), false);
   assert.equal(readFileSync(join(dir, "hello.txt"), "utf-8"), "hi there");
 });
+
+test("writeFile stays in memory and is visible to readFile and exec", async () => {
+  await sandbox.writeFile("edited.txt", "via writeFile");
+  assert.equal(await sandbox.readFile("edited.txt"), "via writeFile");
+  assert.equal((await sandbox.exec("cat edited.txt")).stdout, "via writeFile");
+  assert.equal(existsSync(join(dir, "edited.txt")), false);
+});

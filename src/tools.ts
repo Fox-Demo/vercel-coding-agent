@@ -50,6 +50,51 @@ EXAMPLES:
   });
 }
 
+// 精確字串取代：oldString 不唯一就拒絕，逼 model 多帶上下文，避免改到別處
+export function createEditTool(sandbox: Sandbox) {
+  return tool({
+    description: `Edit a file by replacing an exact string. Returns how many occurrences changed.
+
+WHEN TO USE: changing existing code, fixing a line, renaming within a file,
+  updating a config value.
+
+WHEN NOT TO USE: viewing files (use read instead).
+  Searching for where to change (use grep instead).
+
+DO NOT USE FOR: creating new files, running commands (use bash).
+
+USAGE: read the file first. oldString must match the file exactly, including
+  whitespace and indentation (copy it from read output without the line-number
+  prefix). oldString must be unique in the file; include surrounding lines until
+  it is, or set replaceAll to change every occurrence.
+
+EXAMPLES:
+  - Change a constant: path "src/tools.ts" oldString "const MAX_LINES = 500;" newString "const MAX_LINES = 1000;"
+  - Rename everywhere in a file: path "a.ts" oldString "oldName" newString "newName" replaceAll true`,
+    inputSchema: z.object({
+      path: z.string().describe("File path relative to working directory"),
+      oldString: z.string().describe("Exact text to replace"),
+      newString: z.string().describe("Text to replace it with"),
+      replaceAll: z.boolean().optional().describe("Replace every occurrence (default: false)"),
+    }),
+    execute: async ({ path: filePath, oldString, newString, replaceAll }) => {
+      if (oldString === "") return "Error: oldString is empty.";
+      if (oldString === newString) return "Error: oldString and newString are identical.";
+
+      const content = await sandbox.readFile(filePath);
+      const count = content.split(oldString).length - 1;
+      if (count === 0) return `Error: oldString not found in ${filePath}. Read the file and copy the exact text.`;
+      if (count > 1 && !replaceAll) {
+        return `Error: oldString matches ${count} times in ${filePath}. Add surrounding lines to make it unique, or set replaceAll.`;
+      }
+
+      // 用 split/join 而不是 String.replace，newString 裡的 $& 之類才不會被當成替換樣式
+      await sandbox.writeFile(filePath, content.split(oldString).join(newString));
+      return `Edited ${filePath}: replaced ${count} occurrence${count === 1 ? "" : "s"}.`;
+    },
+  });
+}
+
 export function createGrepTool(sandbox: Sandbox) {
   return tool({
     description: `Search file contents using regex. Returns matching lines with file paths.
@@ -186,7 +231,7 @@ Working directory: ${sandbox.workingDirectory}`,
   });
 }
 
-// 照指令實作：用較強的 model，bash 走 delegated 模式只信任 EXECUTOR_TRUST
+// 照指令實作：用較強的 model，可以 edit 改檔，bash 走 delegated 模式只信任 EXECUTOR_TRUST
 function buildExecutor(
   sandbox: Sandbox,
   parentTools: ParentTools,
@@ -194,12 +239,13 @@ function buildExecutor(
 ) {
   const maxSteps = 15;
   const bash = createBashTool(sandbox, createApproval({ mode: "delegated", trust: EXECUTOR_TRUST }));
+  const edit = createEditTool(sandbox);
   return new ToolLoopAgent({
     model,
     instructions: `You are an executor agent. Follow instructions precisely.
 Working directory: ${sandbox.workingDirectory}
 Do NOT ask questions. Do NOT explore beyond what's needed. Execute the task.`,
-    tools: { read: parentTools.read, grep: parentTools.grep, bash },
+    tools: { read: parentTools.read, grep: parentTools.grep, edit, bash },
     stopWhen: isStepCount(maxSteps),
   });
 }
@@ -230,7 +276,7 @@ export function createTaskTool(
     description: `Delegate work to a subagent.
 Explorer (default): read-only research with a fast model. Use for searching across files,
   understanding patterns, and gathering context.
-Executor: implementation with a stronger model; bash only runs ${EXECUTOR_TRUST.join(", ")}.
+Executor: implementation with a stronger model; can edit files, bash only runs ${EXECUTOR_TRUST.join(", ")}.
   Use for focused changes with explicit instructions and a known verification step.
 
 WHEN TO USE: research across many files (explorer), bulk implementation (executor).
