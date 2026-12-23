@@ -15,6 +15,7 @@ import {
   createGrepTool,
   createReadTool,
   createTaskTool,
+  createTodoTool,
 } from "./src/tools.js";
 
 const cwd = resolve(process.argv[2] || process.cwd());
@@ -44,7 +45,9 @@ const task = createTaskTool(sandbox, { read, grep });
 
 const askUser = createAskUserTool();
 
-const tools = { read, grep, bash, task, askUser };
+const todo = createTodoTool();
+
+const tools = { read, grep, bash, task, askUser, todo };
 const MAX_STEPS = 10;
 // PRUNE=0 時關掉修剪、只標快取，用來對照修剪對快取命中的影響；預設維持修剪
 const prune = process.env.PRUNE !== "0";

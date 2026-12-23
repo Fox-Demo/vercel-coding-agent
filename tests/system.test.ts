@@ -31,3 +31,10 @@ test("tells the agent to ask on ambiguous tasks and act directly on specific one
   assert.match(prompt, /Use askUser to let the user choose\. Do NOT guess\./);
   assert.match(prompt, /do not\s+need askUser\. Act directly\./);
 });
+
+test("tells the agent to plan multi-step work with one active todo", () => {
+  const prompt = buildSystemPrompt(base);
+  assert.match(prompt, /# Planning/);
+  assert.match(prompt, /Start ONE item, finish it, complete it, then start the next/);
+  assert.match(prompt, /do not need todo\. Act directly\./);
+});

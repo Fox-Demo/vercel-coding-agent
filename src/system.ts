@@ -42,6 +42,15 @@ Specific tasks (with file paths, line numbers, or precise instructions) do not
 need askUser. Act directly.`);
 
   sections.push(`
+# Planning
+For tasks with 3+ steps, changes across multiple files, or steps that depend on each other:
+1. Use todo to add every step before starting
+2. Start ONE item, finish it, complete it, then start the next
+3. Never work on two items at once
+
+Single-file fixes and simple questions do not need todo. Act directly.`);
+
+  sections.push(`
 # Verification
 After making changes, verify your work:
 1. Run \`npx tsc --noEmit\` when TypeScript is present

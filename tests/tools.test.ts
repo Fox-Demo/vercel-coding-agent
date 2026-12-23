@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Sandbox } from "../src/sandbox.js";
-import { createAskUserTool, createBashTool, createGrepTool, createReadTool } from "../src/tools.js";
+import { createAskUserTool, createBashTool, createGrepTool, createReadTool, createTodoTool } from "../src/tools.js";
 
 // 假的 Sandbox：記錄收到的指令，回傳預先設定的結果
 function fakeSandbox(opts: { files?: Record<string, string>; stdout?: string; exitCode?: number } = {}) {
@@ -90,4 +90,32 @@ test("askUser only accepts two to four options", () => {
   assert.equal(ask(2).success, true);
   assert.equal(ask(4).success, true);
   assert.equal(ask(5).success, false);
+});
+
+test("todo adds pending items with incrementing ids and lists them", async () => {
+  const todo = createTodoTool();
+  assert.equal(await todo.execute!({ action: "list" }, call), "No todos.");
+  await todo.execute!({ action: "add", description: "first" }, call);
+  await todo.execute!({ action: "add", description: "second" }, call);
+  assert.equal(await todo.execute!({ action: "list" }, call), "[ ] 1. first\n[ ] 2. second");
+});
+
+test("todo rejects starting a second item while one is in progress", async () => {
+  const todo = createTodoTool();
+  await todo.execute!({ action: "add", description: "first" }, call);
+  await todo.execute!({ action: "add", description: "second" }, call);
+  await todo.execute!({ action: "start", id: 1 }, call);
+  assert.equal(
+    await todo.execute!({ action: "start", id: 2 }, call),
+    "Already working on: 1. first. Complete it first.",
+  );
+  await todo.execute!({ action: "complete", id: 1 }, call);
+  await todo.execute!({ action: "start", id: 2 }, call);
+  assert.equal(await todo.execute!({ action: "list" }, call), "[x] 1. first\n[>] 2. second");
+});
+
+test("todo reports unknown ids and missing descriptions", async () => {
+  const todo = createTodoTool();
+  assert.equal(await todo.execute!({ action: "start", id: 9 }, call), "Error: no todo with id 9.");
+  assert.equal(await todo.execute!({ action: "add" }, call), "Error: add requires a description.");
 });

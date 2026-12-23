@@ -257,3 +257,74 @@ DO NOT USE FOR: single-step tasks you can do directly. Subagents never ask quest
     },
   });
 }
+
+type TodoState = "pending" | "in_progress" | "completed";
+type TodoItem = { id: number; description: string; state: TodoState };
+
+const TODO_LABELS: Record<TodoState, string> = {
+  pending: "[ ]",
+  in_progress: "[>]",
+  completed: "[x]",
+};
+
+// 清單存在 closure 裡，每個 agent 建一份；同一時間只能有一個 in_progress，逼 model 做完一件再開下一件
+export function createTodoTool() {
+  const items: TodoItem[] = [];
+  let nextId = 1;
+
+  const format = () =>
+    items.length === 0
+      ? "No todos."
+      : items.map((t) => `${TODO_LABELS[t.state]} ${t.id}. ${t.description}`).join("\n");
+
+  return tool({
+    description: `Track a plan as a todo list. Only ONE item can be in progress at a time.
+
+WHEN TO USE: tasks with 3+ steps, changes across multiple files,
+  work where steps depend on each other.
+
+WHEN NOT TO USE: single-file fixes, simple questions, one-command tasks.
+
+DO NOT USE FOR: progress updates to the user, or notes unrelated to the plan.
+
+USAGE: add each step first (description required), then start one item,
+  finish it, complete it, and start the next. start is rejected while another
+  item is in progress. list shows every item with its state.
+
+EXAMPLES:
+  - Add a step: action "add" description "Add todo tool to src/tools.ts"
+  - Begin a step: action "start" id 1
+  - Finish a step: action "complete" id 1`,
+    inputSchema: z.object({
+      action: z.enum(["add", "start", "complete", "list"]).describe("What to do"),
+      description: z.string().optional().describe("Item description (for add)"),
+      id: z.number().optional().describe("Item id (for start and complete)"),
+    }),
+    execute: async ({ action, description, id }) => {
+      if (action === "list") return format();
+
+      if (action === "add") {
+        if (!description) return "Error: add requires a description.";
+        const item: TodoItem = { id: nextId++, description, state: "pending" };
+        items.push(item);
+        return `Added ${item.id}. ${item.description}\n\n${format()}`;
+      }
+
+      const item = items.find((t) => t.id === id);
+      if (!item) return `Error: no todo with id ${id}.`;
+
+      if (action === "start") {
+        const active = items.find((t) => t.state === "in_progress");
+        if (active && active.id !== item.id) {
+          return `Already working on: ${active.id}. ${active.description}. Complete it first.`;
+        }
+        if (item.state === "completed") return `Error: ${item.id} is already completed.`;
+        item.state = "in_progress";
+        return `Started ${item.id}. ${item.description}\n\n${format()}`;
+      }
+
+      item.state = "completed";
+      return `Completed ${item.id}. ${item.description}\n\n${format()}`;
+    },
+  });
+}
