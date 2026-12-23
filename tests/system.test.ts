@@ -38,3 +38,9 @@ test("tells the agent to plan multi-step work with one active todo", () => {
   assert.match(prompt, /Start ONE item, finish it, complete it, then start the next/);
   assert.match(prompt, /do not need todo\. Act directly\./);
 });
+
+test("tells the agent to search before reading", () => {
+  const prompt = buildSystemPrompt(base);
+  assert.match(prompt, /Search before reading\. Use grep first, then read only what you'll change\./);
+  assert.match(prompt, /Don't read files "just in case\." Read what you need when you need it\./);
+});
