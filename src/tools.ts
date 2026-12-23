@@ -212,8 +212,8 @@ type ParentTools = {
   grep: ReturnType<typeof createGrepTool>;
 };
 
-// executor 的 bash 只放行驗證用指令；bun test 是這個專案的驗證步驟（見 AGENTS.md）
-const EXECUTOR_TRUST = ["bun test", "npm test", "npm run build", "npx tsc"];
+// executor 的 bash 只放行驗證用指令；bun run test 是這個專案的驗證步驟（見 AGENTS.md）
+const EXECUTOR_TRUST = ["bun run test", "bun run typecheck", "npm test", "npm run build", "npx tsc"];
 
 // 唯讀研究：只拿得到 read 和 grep，用快又便宜的 model
 function buildExplorer(
