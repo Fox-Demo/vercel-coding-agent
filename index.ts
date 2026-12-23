@@ -1,11 +1,10 @@
 import { ToolLoopAgent, isStepCount, pruneMessages } from "ai";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { anthropic } from "@ai-sdk/anthropic";
 import { buildSystemPrompt } from "./src/system.js";
 import { approvalConfigFromEnv, createApproval } from "./src/approval.js";
-import { createJustBashSandbox } from "./src/sandbox-just-bash.js";
-import { createLocalSandbox } from "./src/sandbox-local.js";
+import { parseCliArgs, sandboxFromFlag } from "./src/cli.js";
 import type { SandboxLifecycle } from "./src/sandbox.js";
 import { withSandbox } from "./src/lifecycle.js";
 import { addCacheControl } from "./src/cache.js";
@@ -20,7 +19,8 @@ import {
   createTodoTool,
 } from "./src/tools.js";
 
-const cwd = resolve(process.argv[2] || process.cwd());
+// 用法：index.ts [--sandbox=local|just-bash] [--model=<id>] [dir] [prompt...]
+const { sandbox: sandboxFlag, model, cwd, prompt } = parseCliArgs(process.argv.slice(2));
 
 // 專案自己的說明（指令、架構、慣例），有 AGENTS.md 才注入 prompt
 const agentsPath = join(cwd, "AGENTS.md");
@@ -28,16 +28,18 @@ const projectContext = existsSync(agentsPath)
   ? readFileSync(agentsPath, "utf-8")
   : undefined;
 
-// 用 SANDBOX 環境變數切換後端，例：SANDBOX=just-bash
-const sandboxType = process.env.SANDBOX || "local";
-if (sandboxType !== "local" && sandboxType !== "just-bash") {
-  throw new Error(`Unknown SANDBOX "${sandboxType}" (expected local or just-bash)`);
-}
-const sandbox =
-  sandboxType === "just-bash"
-    ? await createJustBashSandbox(cwd)
-    : createLocalSandbox(cwd);
-console.error(`Sandbox: ${sandbox.type}`);
+const sandbox = await sandboxFromFlag(sandboxFlag, cwd);
+console.error(`Sandbox: ${sandbox.type}, model: ${model}`);
+
+// Ctrl-C 會直接結束 process，withSandbox 的 finally 來不及跑；先 stop 再離開，cloud sandbox 才不會一直計費
+process.once("SIGINT", async () => {
+  console.error("\nInterrupted, stopping sandbox...");
+  try {
+    await sandbox.stop();
+  } finally {
+    process.exit(130);
+  }
+});
 
 const read = createReadTool(sandbox);
 const grep = createGrepTool(sandbox);
@@ -58,7 +60,7 @@ const MAX_STEPS = 10;
 const prune = process.env.PRUNE !== "0";
 
 const agent = new ToolLoopAgent({
-  model: anthropic("claude-haiku-4-5"),
+  model: anthropic(model),
   instructions: buildSystemPrompt({
     workingDirectory: sandbox.workingDirectory,
     sandboxType: sandbox.type,
@@ -85,7 +87,6 @@ const agent = new ToolLoopAgent({
   },
 });
 
-const prompt = process.argv.slice(3).join(" ") || "Hello!";
 // LIFECYCLE_LOG=1 時印出 hook 呼叫，確認它們包住 agent 的工作；預設維持空的 lifecycle
 const lifecycle: SandboxLifecycle =
   process.env.LIFECYCLE_LOG === "1"
