@@ -4,16 +4,16 @@ import { execSync } from "node:child_process";
 import type { Sandbox } from "./sandbox.js";
 
 // 本機後端：直接包 Node 的 fs 和 child_process，是其他後端比較的基準
-export function createLocalSandbox(dir: string): Sandbox {
+export function createLocalSandbox(workingDir: string): Sandbox {
   return {
     type: "local",
-    workingDirectory: dir,
-    readFile: async (p) => readFileSync(resolve(dir, p), "utf-8"),
-    writeFile: async (p, content) => writeFileSync(resolve(dir, p), content),
+    workingDirectory: workingDir,
+    readFile: async (p) => readFileSync(resolve(workingDir, p), "utf-8"),
+    writeFile: async (p, content) => writeFileSync(resolve(workingDir, p), content),
     exec: async (command) => {
       try {
         const stdout = execSync(command, {
-          cwd: dir,
+          cwd: workingDir,
           encoding: "utf-8",
           timeout: 30_000,
         });
