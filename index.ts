@@ -10,11 +10,13 @@ import { withSandbox } from "./src/lifecycle.js";
 import { addCacheControl } from "./src/cache.js";
 import { renderChunk } from "./src/render.js";
 import { discoverGates } from "./src/verification.js";
+import { discoverSkills } from "./src/skills.js";
 import {
   createAskUserTool,
   createBashTool,
   createEditTool,
   createGrepTool,
+  createLoadSkillTool,
   createReadTool,
   createTaskTool,
   createTodoTool,
@@ -58,7 +60,14 @@ const askUser = createAskUserTool();
 
 const todo = createTodoTool();
 
-const tools = { read, grep, edit, bash, task, askUser, todo };
+// 專案的 skills/ 排在前面，同名時蓋掉 ~/.harness/skills 的全域版本
+const skills = discoverSkills([
+  join(cwd, "skills"),
+  join(process.env.HOME ?? "", ".harness", "skills"),
+]);
+const loadSkill = createLoadSkillTool(skills);
+
+const tools = { read, grep, edit, bash, task, askUser, todo, loadSkill };
 // 驗證關卡從專案的 package.json 找，prompt 裡列的是這個專案真的有的指令，不是通用範例
 const verificationCommands = await discoverGates(sandbox);
 const MAX_STEPS = 10;
@@ -73,6 +82,7 @@ const agent = new ToolLoopAgent({
     toolNames: Object.keys(tools),
     projectContext,
     verificationCommands,
+    skills: skills.map((s) => ({ name: s.name, description: s.description })),
   }),
   tools,
   stopWhen: isStepCount(MAX_STEPS),

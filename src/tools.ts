@@ -2,8 +2,10 @@ import { ToolLoopAgent, isStepCount, tool, type LanguageModel } from "ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { z } from "zod";
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import type { Sandbox } from "./sandbox.js";
 import { createApproval } from "./approval.js";
+import type { Skill } from "./skills.js";
 
 const MAX_LINES = 500;
 const MAX_MATCHES = 50;
@@ -371,6 +373,37 @@ EXAMPLES:
 
       item.state = "completed";
       return `Completed ${item.id}. ${item.description}\n\n${format()}`;
+    },
+  });
+}
+
+const MAX_SKILL_CHARS = 4000;
+
+// prompt 只放名字和一行描述；完整內容等模型自己判斷需要時才讀進來
+// skill 檔在 host 上（專案或 ~/.harness），不經過 sandbox
+export function createLoadSkillTool(skills: Skill[]) {
+  const byName = new Map(skills.map((s) => [s.name, s]));
+
+  return tool({
+    description: `Load the full content of a skill.
+
+WHEN TO USE: the task touches a domain you have a skill for (auth, db, testing,
+  deployment, etc.). Check the # Skills section in your instructions.
+
+WHEN NOT TO USE: tasks unrelated to any available skill.
+
+DO NOT USE FOR: tasks where the skill name is not in the listed skills.`,
+    inputSchema: z.object({
+      name: z.string().describe("Skill name as listed in the Skills section"),
+    }),
+    execute: async ({ name }) => {
+      const skill = byName.get(name);
+      if (!skill) return `Unknown skill: ${name}`;
+      const content = readFileSync(skill.path, "utf-8");
+      // 上限免得一個大 skill 把 context 吃掉
+      return content.length > MAX_SKILL_CHARS
+        ? content.slice(0, MAX_SKILL_CHARS) + `\n... (truncated at ${MAX_SKILL_CHARS} chars)`
+        : content;
     },
   });
 }

@@ -58,3 +58,10 @@ test("tells the agent to search before reading", () => {
   assert.match(prompt, /Search before reading\. Use grep first, then read only what you'll change\./);
   assert.match(prompt, /Don't read files "just in case\." Read what you need when you need it\./);
 });
+
+test("lists skills with descriptions only when skills are present", () => {
+  const prompt = buildSystemPrompt({ ...base, skills: [{ name: "db", description: "Postgres migrations" }] });
+  assert.match(prompt, /# Skills\nThe following skills are available\. Call `loadSkill`[^\n]*\n- db: Postgres migrations/);
+  assert.doesNotMatch(buildSystemPrompt(base), /# Skills/);
+  assert.doesNotMatch(buildSystemPrompt({ ...base, skills: [] }), /# Skills/);
+});
